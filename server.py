@@ -13,6 +13,7 @@ def init():
     with conn() as c:
         c.execute('PRAGMA journal_mode=WAL')
         c.execute('CREATE TABLE IF NOT EXISTS glc (id TEXT PRIMARY KEY,nick TEXT NOT NULL,best_throw REAL NOT NULL,best_sum REAL NOT NULL,best_chain INTEGER NOT NULL)')
+        c.execute('CREATE TABLE IF NOT EXISTS alba (id TEXT PRIMARY KEY,nick TEXT NOT NULL,distance REAL NOT NULL)')
 def telegram_user(data):
     if not TOKEN:return None
     pairs=dict(parse_qsl(data,keep_blank_values=True));given=pairs.pop('hash','')
@@ -36,13 +37,23 @@ class Handler(BaseHTTPRequestHandler):
         path=urlparse(self.path).path
         if path in ('/','/index.html'):
             raw=(ROOT/'index.html').read_bytes();self.send_response(200);self.send_header('Content-Type','text/html; charset=utf-8');self.send_header('Content-Length',str(len(raw)));self.send_header('Cache-Control','no-cache');self.send_header('X-Content-Type-Options','nosniff');self.end_headers();self.wfile.write(raw);return
+        if path=='/marcy_intro.gif':
+            asset=ROOT/'marcy_intro.gif'
+            if not asset.is_file():return self.json(404,{'error':'GIF not installed'})
+            raw=asset.read_bytes();self.send_response(200);self.send_header('Content-Type','image/gif');self.send_header('Content-Length',str(len(raw)));self.send_header('Cache-Control','no-cache');self.end_headers();self.wfile.write(raw);return
+        if path=='/api/alba/records':
+            if TOKEN and not self.auth():return self.json(401,{'error':'Telegram authentication required'})
+            with conn() as c:rows=c.execute('SELECT id,nick,distance FROM alba ORDER BY distance DESC,nick LIMIT 1000').fetchall()
+            return self.json(200,{'records':[dict(r) for r in rows]})
         if path=='/api/glc/records':
             if TOKEN and not self.auth():return self.json(401,{'error':'Telegram authentication required'})
             with conn() as c:rows=c.execute('SELECT id,nick,best_throw AS "throw",best_sum AS sum,best_chain AS chain FROM glc ORDER BY best_sum DESC,best_throw DESC,best_chain DESC').fetchall()
             return self.json(200,{'records':[dict(r) for r in rows]})
         self.json(404,{'error':'not found'})
     def do_POST(self):
-        if urlparse(self.path).path!='/api/glc/score':return self.json(404,{'error':'not found'})
+        path=urlparse(self.path).path
+        if path=='/api/alba/score':return self.alba_score()
+        if path!='/api/glc/score':return self.json(404,{'error':'not found'})
         tg=self.auth()
         if TOKEN and not tg:return self.json(401,{'error':'Telegram authentication required'})
         try:
@@ -56,6 +67,23 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError,KeyError,TypeError,OverflowError,AttributeError):return self.json(400,{'error':'invalid score'})
         with conn() as c:
             c.execute('INSERT INTO glc VALUES (?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET nick=excluded.nick,best_throw=max(glc.best_throw,excluded.best_throw),best_sum=max(glc.best_sum,excluded.best_sum),best_chain=max(glc.best_chain,excluded.best_chain)',(pid,nick,a,b,d))
-        self.json(200,{'ok':True,'id':pid})
+            row=c.execute('SELECT best_throw AS "throw",best_sum AS sum,best_chain AS chain FROM glc WHERE id=?',(pid,)).fetchone()
+        self.json(200,{'ok':True,'id':pid,'record':dict(row)})
+    def alba_score(self):
+        tg=self.auth()
+        if TOKEN and not tg:return self.json(401,{'error':'Telegram authentication required'})
+        try:
+            size=int(self.headers.get('Content-Length',0))
+            if not 0<size<=8192:raise ValueError('length')
+            p=json.loads(self.rfile.read(size));nick=clean(p['nick']);pid=p['id'];v=p['distance']
+            if not 2<=len(nick)<=24 or any(unicodedata.category(ch)=='Cc' for ch in nick) or not isinstance(pid,str) or not re.fullmatch(r'[A-Za-z0-9_-]{8,80}',pid):raise ValueError('profile')
+            if type(v) not in (int,float) or not math.isfinite(v) or not 0<=v<=100000:raise ValueError('distance')
+            v=round(v,2)
+            if tg:pid=hashlib.sha256(('tg:'+tg+':'+nick.casefold()).encode()).hexdigest()
+        except (ValueError,KeyError,TypeError,OverflowError,AttributeError):return self.json(400,{'error':'invalid score'})
+        with conn() as c:
+            c.execute('INSERT INTO alba VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET nick=excluded.nick,distance=max(alba.distance,excluded.distance)',(pid,nick,v))
+            row=c.execute('SELECT distance FROM alba WHERE id=?',(pid,)).fetchone()
+        self.json(200,{'ok':True,'id':pid,'record':dict(row)})
 if __name__=='__main__':
     init();host=os.environ.get('HOST','0.0.0.0');port=int(os.environ.get('PORT','8080'));print(f'Аркады ПТЗ: http://{host}:{port}',flush=True);ThreadingHTTPServer((host,port),Handler).serve_forever()
