@@ -16,7 +16,7 @@ function reply(int $status, array $body): never {
     echo json_encode($body, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
     exit;
 }
-$configFile = dirname($_SERVER['DOCUMENT_ROOT']) . '/ptz-config.php';
+$configFile = __DIR__ . '/ptz-config.php';
 $config = is_file($configFile) ? require $configFile : [];
 $token = (string)($config['telegram_token'] ?? '');
 if ($token === '' && empty($config['allow_anonymous'])) reply(503, ['error'=>'Server configuration required']);
@@ -46,13 +46,16 @@ if (getenv('HTTPS') === 'off') { /* HTTPS is configured at the hosting layer. */
 $path = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
 if (!preg_match('~^/api/(glc|alba|helen|vik|royal)/(records|score)$~D', $path, $m)) reply(404, ['error'=>'not found']);
 [$all, $game, $action] = $m;
-$dir = dirname($_SERVER['DOCUMENT_ROOT']) . '/ptz-data';
+$dir = __DIR__ . '/ptz-private';
 if (!is_dir($dir) && !mkdir($dir, 0700, true) && !is_dir($dir)) reply(500, ['error'=>'storage unavailable']);
-$lock = fopen($dir . '/records.lock', 'c');
+$lock = fopen($dir . '/records-lock.php', 'c');
 if (!$lock || !flock($lock, $action === 'score' ? LOCK_EX : LOCK_SH)) reply(500, ['error'=>'storage unavailable']);
 try {
-    $file = $dir . '/records.json';
-    $db = is_file($file) ? json_decode(file_get_contents($file), true, 512, JSON_THROW_ON_ERROR) : [];
+    $file = $dir . '/records.php';
+    $guard = "<?php exit; ?>\n";
+    $contents = is_file($file) ? file_get_contents($file) : null;
+    if ($contents !== null && !str_starts_with($contents, $guard)) throw new RuntimeException('Invalid storage');
+    $db = $contents !== null ? json_decode(substr($contents, strlen($guard)), true, 512, JSON_THROW_ON_ERROR) : [];
     if (!is_array($db)) throw new RuntimeException('Invalid database');
     if ($action === 'records' && $_SERVER['REQUEST_METHOD'] === 'GET') {
         $rows = array_values($db[$game] ?? []);
@@ -88,11 +91,11 @@ try {
     $old = $db[$game][$id] ?? [];
     foreach ($record as $field=>$value) $record[$field] = max($value, $old[$field] ?? 0);
     $db[$game][$id] = ['id'=>$id, 'nick'=>$nick] + $record;
-    $json = json_encode($db, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+    $json = $guard . json_encode($db, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
     $tmp = tempnam($dir, 'records-');
     if ($tmp === false || file_put_contents($tmp, $json) !== strlen($json)) throw new RuntimeException('Write failed');
     chmod($tmp, 0600);
-    if (is_file($file)) copy($file, $dir . '/records.previous.json');
+    if (is_file($file)) copy($file, $dir . '/records-previous.php');
     if (!rename($tmp, $file)) throw new RuntimeException('Replace failed');
     flock($lock, LOCK_UN); fclose($lock);
     reply(200, ['ok'=>true, 'id'=>$id, 'record'=>$record]);
