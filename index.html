@@ -378,7 +378,7 @@ function addResultNav(){lastResultMarkup=$('panel').innerHTML.split('<button cla
 function showLastResult(){if(!lastResultMarkup)return showGoldman(true);leaderView++;$('arcadeShell').hidden=true;$('app').hidden=false;state='done';overlay(lastResultMarkup,'Играть снова',start);addResultNav();sync();resize();wake()}
 function saveArcadeScore(full){if(!profile||!results.length)return;const key=nickKey(profile.nick),old=scores[key]||{id:profile.id,nick:profile.nick,throw:0,sum:0,chain:0,rounds:0};const next={id:old.id||profile.id,remoteId:old.remoteId,nick:profile.nick,throw:Math.max(old.throw||0,...results),sum:Math.max(old.sum||0,full&&results.length===5?total:0),chain:Math.max(old.chain||0,...hitResults),rounds:(old.rounds||0)+(full?1:0)};scores[key]=next;writeStore(SCORES_KEY,scores);enqueueRecord(recordChannels.glc,next);if(full)flushScores();}
 function requestHeaders(){return {'Content-Type':'application/json','X-Telegram-Init-Data':window.Telegram?.WebApp?.initData||''}}
-function api(path,options={}){if(!/^https?:$/.test(location.protocol))return Promise.reject(new Error('offline'));const ctrl=new AbortController(),t=setTimeout(()=>ctrl.abort(),options.method==='POST'?12000:8000);return fetch(path,{...options,signal:ctrl.signal,headers:requestHeaders(),cache:'no-store'}).then(r=>{if(!r.ok){const e=Error(String(r.status));e.status=r.status;throw e}return r.json()}).finally(()=>clearTimeout(t))}
+function api(path,options={}){if(!/^https?:$/.test(location.protocol))return Promise.reject(new Error('offline'));const ctrl=new AbortController(),t=setTimeout(()=>ctrl.abort(),options.method==='POST'?12000:8000);return fetch((location.hostname==='ptz-arcades.onrender.com'?'https://ct648526.tw1.ru':'')+path,{...options,signal:ctrl.signal,headers:requestHeaders(),cache:'no-store'}).then(r=>{if(!r.ok){const e=Error(String(r.status));e.status=r.status;throw e}return r.json()}).finally(()=>clearTimeout(t))}
 // Shared, idempotent record recovery. Keep the v1 localStorage keys and IDs.
 function asStore(v){return Object.assign(Object.create(null),v&&typeof v==='object'&&!Array.isArray(v)?v:{})}
 const recordChannels={
@@ -406,5 +406,34 @@ function showLeaderboard(from='intro'){leaderBack=from;const box=shell('leaderbo
 $('toArcade').onclick=()=>{if(royalBattle?.active){if(!confirmAbortRoyal())return;abortRoyalBattle();return}if(['ready','lift','spin','flight','land','paused'].includes(state)&&!confirm('Выйти к выбору героя? Незавершённый бросок не сохранится.'))return;showCharacters()};
 
 Promise.all(Object.entries(IMAGE_DATA).map(([k,v])=>new Promise(resolve=>{let i=new Image();images[k]=i;i.onload=resolve;i.onerror=resolve;i.src=v}))).then(()=>{showProfile();sync();resize();wake()});sync();resize();wake();
+
+
+if(location.hostname==='ptz-arcades.onrender.com'){
+ const banner=document.createElement('div');
+ banner.style.cssText='position:fixed;z-index:99999;left:8px;right:8px;bottom:8px;background:#17354a;color:white;padding:12px;border:1px solid #7db3d0;border-radius:12px;text-align:center;font:14px system-ui';
+ const status=document.createElement('span'), link=document.createElement('button');
+ status.textContent='Проверяем перенос рекордов… ';link.textContent='Перейти на новый сервер';link.disabled=true;
+ banner.append(status,link);document.body.append(banner);
+ let ready=false;
+ async function check(){
+   try{ready=await requestRecordSync(true)}catch(e){ready=false}
+   status.textContent=ready?'Рекорды синхронизированы. ':'Перенос ожидает соединения. ';
+   link.disabled=!ready;
+   if(!ready)setTimeout(check,15000);
+ }
+ link.onclick=async()=>{
+   link.disabled=true;
+   if(!await requestRecordSync(true)){ready=false;status.textContent='Повторяем синхронизацию… ';check();return}
+   try{
+     const keys=['ptz.arcades.profile.v1',...Object.values(recordChannels).map(c=>c.scoreKey)], data={};
+     for(const key of keys){const value=localStorage.getItem(key);if(value)data[key]=JSON.parse(value)}
+     const bytes=new TextEncoder().encode(JSON.stringify(data));let binary='';
+     for(const b of bytes)binary+=String.fromCharCode(b);
+     const hash=new URLSearchParams(location.hash.slice(1));hash.set('ptzTransfer',btoa(binary));
+     location.href='https://ct648526.tw1.ru/#'+hash.toString();
+   }catch(e){link.disabled=false;status.textContent='Не удалось подготовить перенос. '}
+ };
+ check();
+}
 
 })();</script></body></html>
