@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 import hashlib,hmac,json,math,os,re,sqlite3,time,unicodedata
+from urllib.request import Request, urlopen
+from urllib.error import HTTPError, URLError
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse,parse_qsl
@@ -33,11 +35,34 @@ def number(v,limit,integer=False):
     if type(v) not in (int,float) or not math.isfinite(v) or not 0<=v<=limit or (integer and int(v)!=v):raise ValueError('score')
     return int(v) if integer else round(v,1)
 class Handler(BaseHTTPRequestHandler):
+    def timeweb_proxy(self,path,method):
+        headers={'Accept':'application/json'}
+        init_data=self.headers.get('X-Telegram-Init-Data')
+        if init_data:headers['X-Telegram-Init-Data']=init_data
+        body=None
+        if method=='POST':
+            try:size=int(self.headers.get('Content-Length','0'))
+            except ValueError:return self.json(400,{'error':'length'})
+            if not 0<size<=8192:return self.json(400,{'error':'length'})
+            body=self.rfile.read(size);headers['Content-Type']='application/json'
+        req=Request('https://ct648526.tw1.ru'+path,data=body,headers=headers,method=method)
+        try:
+            try:res=urlopen(req,timeout=9)
+            except HTTPError as e:res=e
+            with res:
+                raw=res.read(16*1024*1024);status=res.status
+            self.send_response(status);self.send_header('Content-Type','application/json; charset=utf-8')
+            self.send_header('Content-Length',str(len(raw)));self.send_header('Cache-Control','no-store')
+            self.end_headers();self.wfile.write(raw)
+        except (URLError,TimeoutError,OSError):
+            self.json(503,{'error':'Record storage temporarily unavailable'})
     def json(self,status,data):
         raw=json.dumps(data,ensure_ascii=False,separators=(',',':')).encode();self.send_response(status);self.send_header('Content-Type','application/json; charset=utf-8');self.send_header('Content-Length',str(len(raw)));self.send_header('Cache-Control','no-store');self.end_headers();self.wfile.write(raw)
     def auth(self):return telegram_user(self.headers.get('X-Telegram-Init-Data',''))
     def do_GET(self):
         path=urlparse(self.path).path
+        if re.fullmatch(r'/api/(glc|alba|helen|vik|royal)/records',path):
+            return self.timeweb_proxy(path,'GET')
         if path in ('/','/index.html','/vik/index.html'):
             raw=(ROOT/('vik/index.html' if path=='/vik/index.html' else 'index.html')).read_bytes();self.send_response(200);self.send_header('Content-Type','text/html; charset=utf-8');self.send_header('Content-Length',str(len(raw)));self.send_header('Cache-Control','no-cache');self.send_header('X-Content-Type-Options','nosniff');self.end_headers();self.wfile.write(raw);return
         if path=='/marcy_intro.gif':
@@ -67,6 +92,8 @@ class Handler(BaseHTTPRequestHandler):
         self.json(404,{'error':'not found'})
     def do_POST(self):
         path=urlparse(self.path).path
+        if re.fullmatch(r'/api/(glc|alba|helen|vik|royal)/score',path):
+            return self.timeweb_proxy(path,'POST')
         if path=='/api/alba/score':return self.alba_score()
         if path=='/api/vik/score':return self.vik_score()
         if path=='/api/helen/score':return self.helen_score()
