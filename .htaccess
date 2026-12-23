@@ -1,0 +1,6 @@
+Options -Indexes
+RewriteEngine On
+RewriteRule ^api/(glc|alba|helen|vik|royal)/(records|score)$ api.php [L,QSA]
+<FilesMatch "^\.">
+  Require all denied
+</FilesMatch>
